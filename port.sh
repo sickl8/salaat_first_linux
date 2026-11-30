@@ -270,11 +270,17 @@ if [ "${1:-}" = notifications ]; then
       exec systemd-run --user --quiet --collect --unit="$u-$id-$(date +%s%N)" \
       --on-calendar="$(date -u -d "$t" '+%F %T UTC')" --timer-property=AccuracySec=1s --timer-property=RemainAfterElapse=no \
       -- "$self" notifications show "$@" ;;
-    show) here=${self%/*}
+    show) here=${self%/*} hint=string:sound-name:message-new-instant
+      # The app sends the adhan with a prayer whose adhan is off too, meaning its "Silent Notification". The setting
+      # is show_adhanN, N the prayer's place in the app's list; it's on by default, except for Jumua.
+      case $id in adhan-FAJR-*) n=0 ;; adhan-DHUHR-*) n=2 ;; adhan-ASR-*) n=3 ;; adhan-MAGHRIB-*) n=4 ;;
+        adhan-ISHAA-*) n=5 ;; adhan-JUMUA-*) n=6 ;; *) n=x ;; esac
+      on=$(grep -o "\"show_adhan$n\": *\"[a-z]*\"" "${XDG_DATA_HOME:-$HOME/.local/share}/SalaatFirst/prefs/prefs.json" 2>/dev/null | cut -d'"' -f4)
+      [ "${on:-$([ $n = 6 ] && echo false)}" != false ] || sound= stop= urgency= hint=boolean:suppress-sound:true
       # The adhan plays until it ends or the notification is closed; other toasts get the desktop's sound.
       if [ -n "${sound:-}" ]; then
         "$(command -v pw-play || echo paplay)" "$here/Adhans/${sound##*/}" & player=$! hint=boolean:suppress-sound:true
-      else hint=string:sound-name:message-new-instant; fi
+      fi
       a=$(notify-send -w -a "Salaat First" -i salaat-first -h string:desktop-entry:salaat-first -h "$hint" \
         -u "${urgency:-normal}" -A default=Open ${stop:+-A "stop=$stop"} -- "$title" "$body")
       [ -z "${player:-}" ] || kill "$player" 2>/dev/null

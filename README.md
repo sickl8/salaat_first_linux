@@ -80,7 +80,7 @@ The widget gets the day's times from the app, which saves them every 5 minutes, 
 
 ### Notifications
 
-Prayer notifications are your desktop's own notifications. The app calls this **Native desktop notifications**, a setting under **Settings** > **Advanced**, and this port turns it on by default. The adhan notification stays on screen and plays the adhan until you click **Stop** or close the notification. Clicking a notification opens the app.
+Prayer notifications are your desktop's own notifications. The app calls this **Native desktop notifications**, a setting under **Settings** > **Advanced**, and this port turns it on by default. The adhan notification stays on screen and plays the adhan until you click **Stop** or close the notification. For a prayer whose adhan is off, you get a silent notification instead, unless you turn off **Silent Notification** in the app's prayer notification settings. Clicking a notification opens the app.
 
 As on Windows, native notifications only play the adhans that come with the app, not your own sound files. To get the app's own notification popups back, turn off **Native desktop notifications**.
 
@@ -189,6 +189,7 @@ Your settings and data stay in `~/.config/SalaatFirst`, `~/.local/share/SalaatFi
 - `widgets/` holds the GNOME extension and the KDE widget.
 - `test/e2e.sh deb|rpm|pacman` tests installing and updating in a container. It needs rootless podman.
 - `test/update.sh` tests that the update job only pulls commits signed with the saved key. It needs git and gpg.
+- `test/helper.sh` tests that an adhan plays only if it's on for that prayer.
 - Installs only pull a commit that is signed with the key in `signing-key.asc` and is at the tip of `main`, so sign every commit (`git config commit.gpgsign true`). Changes made in GitHub's web editor aren't signed with that key, so installs wait for the next signed commit. Each commit that changes `port.sh`, `msix-fetch.py` or `widgets/` raises the package's release number, so the update installs as an upgrade of the same app version. Before the key expires, extend it and commit the new `signing-key.asc`. The job picks up the later date, but it never trusts a new key.
 
 ## License
