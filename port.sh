@@ -229,7 +229,8 @@ EOF
 # On Linux it saves the day's times, in the app's language and numerals, for the panel widgets instead.
 cat > "$app/salaat-first-helper" <<'EOF'
 #!/bin/sh
-# With native notifications, the app also schedules its toasts here, and cancels them before re-scheduling:
+# With native notifications, the app also schedules its toasts here. Like a Windows toast, a new one replaces
+# the one with the same ID; the app re-schedules without cancelling first:
 #   notifications schedule --id ID --time ISO-8601 --title T --body B --launch-arg ARG
 #     [--sound ms-appx:///app/Adhans//NAME.mp3 --toast-scenario Reminder --alert-action STOP-LABEL:dismiss]
 #   notifications cancel --id ID | notifications cancel-all
@@ -241,7 +242,8 @@ if [ "${1:-}" = notifications ]; then
   case $cmd in
     cancel-all) exec systemctl --user stop "$u-*.timer" ;;
     cancel) exec systemctl --user stop "$u-$id-*.timer" ;;
-    schedule) exec systemd-run --user --quiet --collect --unit="$u-$id-$(date +%s%N)" \
+    schedule) systemctl --user stop "$u-$id-*.timer"
+      exec systemd-run --user --quiet --collect --unit="$u-$id-$(date +%s%N)" \
       --on-calendar="$(date -u -d "$t" '+%F %T UTC')" --timer-property=AccuracySec=1s --timer-property=RemainAfterElapse=no \
       -- "$self" notifications show "$@" ;;
     show) here=${self%/*}
