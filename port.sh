@@ -10,7 +10,8 @@
 #   -i: adds a local repository that your package manager updates Salaat First from. A daily job
 #       (salaat-first-update.timer) builds each new release into /var/lib/salaat-first/repo and
 #       downloads only the 64 KB blocks that changed. A file given here seeds the first download.
-#   -r DIR: what that job runs: builds into the repository in DIR, unless it has the latest release.
+#       It also pulls this port's new commits from GitHub, if they're signed with signing-key.asc's key.
+#   -r DIR: what that job runs: builds into the repository in DIR, unless it has the latest release and port.
 #   -u: installs it in your home folder, for you only and without sudo. Run it again to update. If curl,
 #       python3 or openssl is missing, it builds in Docker.
 # The packages start the app hidden at login and ship a panel widget with the countdown and an
@@ -62,11 +63,20 @@ esac
 if [ -n "$setup" ]; then
   [ "$(id -u)" = 0 ] || die "-i needs root"
   [ "$fmt" != rpm ] || [ -d /etc/yum.repos.d ] || die "-i supports rpm with dnf only"
+  need git git; need gpg "gpg (Fedora: gnupg2)"
+  url=$(git -C "$here" remote get-url origin) || die "-i needs a git clone of this repository"
+  case $url in git@github.com:*) url=https://github.com/${url#git@github.com:} ;; esac
   d=/var/lib/salaat-first
   id -u salaat-first >/dev/null 2>&1 || useradd -r -d "$d" -s /usr/sbin/nologin salaat-first
   mkdir -p "$d"; chown salaat-first: "$d"
-  # The job runs this copy of the script; run -i again to update it.
-  rm -rf "$d/port"; mkdir "$d/port"; cp -r "$here/port.sh" "$here/msix-fetch.py" "$here/widgets" "$d/port/"
+  # The job runs and updates this clone. It trusts the signing key as it is in your clone now, so a new key in
+  # a later commit can't vouch for itself. No hardlinks: chown would take over your clone's files.
+  rm -rf "$d/port" "$d/gnupg"; git clone -q --no-hardlinks "$here" "$d/port" || die "couldn't clone $here"
+  git -C "$d/port" remote set-url origin "$url"
+  # Checking signatures needs no gpg-agent, so none is left running, as root or as the job.
+  mkdir -m 700 "$d/gnupg"; echo no-autostart > "$d/gnupg/gpg.conf"
+  GNUPGHOME=$d/gnupg gpg -q --batch --import "$d/port/signing-key.asc" 2>/dev/null || die "couldn't read signing-key.asc"
+  chown -R salaat-first: "$d/port" "$d/gnupg"
   if [ -n "$src" ]; then
     rm -rf "$d/msix"; python3 -I "$here/msix-fetch.py" "$src" "" "$d/msix" || die "couldn't read $src"
     chown -R salaat-first: "$d/msix"
@@ -112,6 +122,20 @@ EOF
   echo "Done. Install it with: sudo $upd"
   exit
 fi
+# The job first fast-forwards its clone to GitHub's newest commit, if the key -i saved signed it, and runs that.
+if [ -n "$repo" ] && [ -d "$here/.git" ] && command -v git >/dev/null; then
+  old=$(git -C "$here" rev-parse HEAD) k=$repo/gnupg
+  if git -C "$here" fetch -q origin HEAD; then
+    # Updates to the saved key itself, such as a later expiry date, are signed by it, so take them from any commit.
+    # merge-only adds no other keys.
+    git -C "$here" show FETCH_HEAD:signing-key.asc 2>/dev/null | GNUPGHOME=$k gpg -q --batch --import-options merge-only --import 2>/dev/null || true
+    GNUPGHOME=$k git -C "$here" verify-commit FETCH_HEAD 2>/dev/null && git -C "$here" merge -q --ff-only FETCH_HEAD \
+      || echo "No new signed commit of the port; building with this version." >&2
+  fi
+  [ "$(git -C "$here" rev-parse HEAD)" = "$old" ] || exec "$here/port.sh" -f "$fmt" -r "$repo"
+fi
+# The package's release counts the commits that changed the port, so a port fix is an upgrade of the same app version.
+rev=$(git -C "$here" rev-list --count HEAD -- port.sh msix-fetch.py widgets 2>/dev/null) && [ "$rev" -gt 0 ] || rev=1
 mkdir -p "$outdir"; outdir=$(cd "$outdir" && pwd)
 # /tmp is often RAM-backed; this needs about 1 GB.
 w=$(mktemp -d -p "${TMPDIR:-/var/tmp}" salaat-first.XXXXXX); trap 'rm -rf "$w"' EXIT
@@ -166,7 +190,7 @@ if [ -z "$src" ]; then
     | sed -E 's/.*href="([^"]+)"[^>]*>([^<]+)<.*/\2 \1/; s/&amp;/\&/g' | sort -V | tail -1); set +f
   [ $# -eq 2 ] || die "no .msixbundle in the store.rg-adguard.net listing; download it there by hand and pass it to this script"
   name=$1 src=$2
-  [ -z "$repo" ] || [ "$(cat "$repo/last" 2>/dev/null)" != "$name" ] || { echo "$name is already in the repository"; exit; }
+  [ -z "$repo" ] || [ "$(cat "$repo/last" 2>/dev/null)" != "$name $rev" ] || { echo "$name and this port are already in the repository"; exit; }
 fi
 
 # Takes the x64 MSIX's app files and checks Microsoft's signature on them (the Store CDN is plain HTTP).
@@ -362,14 +386,14 @@ home) install_home ;;
 deb)
   mkdir "$w/root/DEBIAN"
   printf 'Package: salaat-first\nVersion: %s\nArchitecture: %s\nDepends: libnotify-bin\nMaintainer: Salaat First Linux port <noreply@localhost>\nDescription: %s\n' \
-    "$ver" "$deb" "$desc" > "$w/root/DEBIAN/control"
-  out=$outdir/salaat-first_${ver}_$deb.deb
+    "$ver-$rev" "$deb" "$desc" > "$w/root/DEBIAN/control"
+  out=$outdir/salaat-first_${ver}-${rev}_$deb.deb
   dpkg-deb --root-owner-group -Zgzip --build "$w/root" "$out" >/dev/null ;;
 rpm)
   cat > "$w/salaat-first.spec" <<EOF
 Name: salaat-first
 Version: $ver
-Release: 1
+Release: $rev
 Summary: $desc
 License: Proprietary
 AutoReqProv: no
@@ -391,7 +415,7 @@ cp -a "$w/root/." %{buildroot}/
 /usr/share/applications/salaat-first.desktop
 /usr/share/icons/hicolor/scalable/apps/salaat-first.svg
 EOF
-  out=$outdir/salaat-first-$ver-1.$m.rpm
+  out=$outdir/salaat-first-$ver-$rev.$m.rpm
   rpmbuild --quiet -bb --target "$m" --define "_topdir $w/rpmbuild" --define "_rpmdir $outdir" \
     --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' "$w/salaat-first.spec" ;;
 pacman)
@@ -399,7 +423,7 @@ pacman)
   cat > "$w/arch/PKGBUILD" <<EOF
 pkgname=salaat-first
 pkgver=$ver
-pkgrel=1
+pkgrel=$rev
 pkgdesc="$desc"
 arch=($m)
 license=(custom)
@@ -409,7 +433,7 @@ package() { cp -a "$w/root/." "\$pkgdir/"; }
 EOF
   # -d: the dependencies are for installing, not building.
   (cd "$w/arch" && PKGDEST=$outdir PKGEXT=.pkg.tar.zst makepkg -fd >/dev/null)
-  out=$outdir/salaat-first-$ver-1-$m.pkg.tar.zst ;;
+  out=$outdir/salaat-first-$ver-$rev-$m.pkg.tar.zst ;;
 appimage)
   # AppDir: the app at its root, run through AppRun, with the desktop file and icon beside it.
   # shortcut: no login entry or panel widgets, which need a system install; use a package for those.
@@ -435,5 +459,5 @@ if [ -n "$repo" ]; then
   esac
   # Keep this build's app files and downloads for the next one.
   rm -rf "$repo/msix" "$repo/cache"; mv "$w/msix" "$w/cache" "$repo/"
-  echo "${name:-${src##*/}}" > "$repo/last"
+  echo "${name:-${src##*/}} $rev" > "$repo/last"
 fi

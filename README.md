@@ -22,7 +22,7 @@ Install the tools the script uses:
 
 | Distribution | Command |
 |---|---|
-| Debian, Ubuntu | `sudo apt install git curl python3 openssl` |
+| Debian, Ubuntu | `sudo apt install git gpg curl python3 openssl` |
 | Fedora | `sudo dnf install git curl python3 openssl rpm-build createrepo_c` |
 | Arch | `sudo pacman -S --needed git curl python openssl base-devel` |
 
@@ -90,14 +90,16 @@ Updates come in with your normal system updates.
 
 Once a day, a background job (`salaat-first-update.timer`) checks the Microsoft Store for a new release. If there is one, it builds the new package into your local repository. It downloads only the parts of the app that changed, usually a few megabytes. Your next system update installs it, whether you use the Software or Discover app, `sudo apt upgrade`, `sudo dnf upgrade` or `sudo pacman -Syu`.
 
-To check for a new release right away:
+The job also gets fixes to this port from GitHub, so they reach you without waiting for a new release of the app. It only takes them if they're signed with the key in `signing-key.asc`, as it was in your clone when you ran `-i`. Without that, someone who took over this GitHub repository could run their code on your computer.
+
+To check for updates right away:
 
 ```sh
 sudo systemctl start salaat-first-update.service
 journalctl -u salaat-first-update.service    # what it did
 ```
 
-To get a newer version of this script, run this in your clone. The background job uses its own copy, which `-i` refreshes.
+If you ran `-i` before December 2026, the job doesn't get port fixes yet. Run this once in your clone to switch it over:
 
 ```sh
 git pull
@@ -186,6 +188,8 @@ Your settings and data stay in `~/.config/SalaatFirst`, `~/.local/share/SalaatFi
 - `msix-fetch.py` downloads the app and checks its signature. It reuses the blocks a previous build already has.
 - `widgets/` holds the GNOME extension and the KDE widget.
 - `test/e2e.sh deb|rpm|pacman` tests installing and updating in a container. It needs rootless podman.
+- `test/update.sh` tests that the update job only pulls commits signed with the saved key. It needs git and gpg.
+- Installs only pull a commit that is signed with the key in `signing-key.asc` and is at the tip of `main`, so sign every commit (`git config commit.gpgsign true`). Changes made in GitHub's web editor aren't signed with that key, so installs wait for the next signed commit. Each commit that changes `port.sh`, `msix-fetch.py` or `widgets/` raises the package's release number, so the update installs as an upgrade of the same app version. Before the key expires, extend it and commit the new `signing-key.asc`. The job picks up the later date, but it never trusts a new key.
 
 ## License
 
