@@ -288,6 +288,26 @@ if [ "${1:-}" = notifications ]; then
   esac
   exit
 fi
+# The app gets stuck over time, so its launcher has a user timer run this every minute while it runs. It restarts
+# the app if it started before today's midnight or the computer slept since (the last check is 5+ min old).
+#   restart-check [START NOW LAST]: given epoch seconds, it only prints whether a restart is due.
+if [ "${1:-}" = restart-check ]; then
+  due() { [ "$1" -lt "$(date -d "$(date -d "@$2" +%F)" +%s)" ] || { [ -n "$3" ] && [ $(($2 - $3)) -gt 300 ] && [ "$1" -lt "$3" ]; }; }
+  if [ $# -gt 1 ]; then due "$2" "$3" "${4:-}" && echo yes || echo no; exit; fi
+  self=$(readlink -f "$0") f=${XDG_CACHE_HOME:-$HOME/.cache}/SalaatFirst/restart-check now=$(date +%s)
+  last=$(cat "$f" 2>/dev/null); echo "$now" > "$f"
+  # Once the app is quit, the checks stop; its launcher starts them again.
+  pid=$(pgrep -o -u "$(id -u)" -f "^${self%/*/*}/jre/bin/java ") || exec systemctl --user stop salaat-first-restart.timer
+  due $((now - $(ps -o etimes= -p "$pid"))) "$now" "$last" || exit 0
+  # Relaunch it shown if a window of it was shown (not minimized or in the tray), else hidden as at login.
+  # shortcut: without xprop (port.sh -u) or DISPLAY it always relaunches hidden; have -u check for xprop if users mind.
+  how=autostart
+  for w in $(xprop -root _NET_CLIENT_LIST 2>/dev/null | cut -s -d'#' -f2 | tr , ' '); do
+    xprop -id "$w" _NET_WM_PID WM_STATE 2>/dev/null | tr -d '\n' | grep -q "= $pid[^0-9].*state: Normal" && how=
+  done
+  kill "$pid"; timeout 10 tail --pid="$pid" -f /dev/null || kill -9 "$pid"
+  exec systemd-run --user --quiet --collect --unit="salaat-first-$now" -- "${self%/*}/../salaat-first" $how
+fi
 # Called as: --language L update-tile --location NAME --times FAJR SUNRISE DHUHR ASR MAGHRIB ISHAA --next-prayer ID
 lang=en; [ "${1:-}" = --language ] && lang=$2
 while [ $# -gt 0 ] && [ "$1" != --times ]; do shift; done
@@ -354,6 +374,10 @@ cat > "$opt/salaat-first" <<EOF
 here=\$(dirname "\$(readlink -f "\$0")")
 # The app assumes these exist (the MSIX installer creates them on Windows).
 mkdir -p "\${XDG_DATA_HOME:-\$HOME/.local/share}/SalaatFirst" "\${XDG_CONFIG_HOME:-\$HOME/.config}/SalaatFirst" "\${XDG_CACHE_HOME:-\$HOME/.cache}/SalaatFirst"
+# Restarts the app daily and after sleep (see restart-check in the helper); it fails quietly if already set.
+# shortcut: not in the AppImage, whose files go away when the app quits; add a relaunch of \$APPIMAGE if it's wanted.
+[ -n "\${APPIMAGE:-}" ] || systemd-run --user --quiet --collect --unit=salaat-first-restart --on-calendar=minutely \\
+  -p ConditionPathExists="\$here/app/salaat-first-helper" -- "\$here/app/salaat-first-helper" restart-check >/dev/null 2>&1
 exec "\$here/jre/bin/java" -Dfile.encoding=UTF-8 -Djava.net.useSystemProxies=true --enable-native-access=ALL-UNNAMED \\
   -Dapp.dir="\$here/app" \\
 $opts
@@ -391,7 +415,7 @@ case $fmt in
 home) install_home ;;
 deb)
   mkdir "$w/root/DEBIAN"
-  printf 'Package: salaat-first\nVersion: %s\nArchitecture: %s\nDepends: libnotify-bin\nMaintainer: Salaat First Linux port <noreply@localhost>\nDescription: %s\n' \
+  printf 'Package: salaat-first\nVersion: %s\nArchitecture: %s\nDepends: libnotify-bin, x11-utils\nMaintainer: Salaat First Linux port <noreply@localhost>\nDescription: %s\n' \
     "$ver-$rev" "$deb" "$desc" > "$w/root/DEBIAN/control"
   out=$outdir/salaat-first_${ver}-${rev}_$deb.deb
   dpkg-deb --root-owner-group -Zgzip --build "$w/root" "$out" >/dev/null ;;
@@ -404,6 +428,7 @@ Summary: $desc
 License: Proprietary
 AutoReqProv: no
 Requires: /usr/bin/notify-send
+Requires: /usr/bin/xprop
 %global debug_package %{nil}
 %global source_date_epoch_from_changelog 0
 %global __os_install_post %{nil}
@@ -433,7 +458,7 @@ pkgrel=$rev
 pkgdesc="$desc"
 arch=($m)
 license=(custom)
-depends=(libnotify)
+depends=(libnotify xorg-xprop)
 options=(!strip !debug)
 package() { cp -a "$w/root/." "\$pkgdir/"; }
 EOF

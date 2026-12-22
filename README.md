@@ -49,6 +49,8 @@ This takes a few minutes and downloads about 180 MB. It builds the package into 
 
 Salaat First is now in your applications menu. From the next login it starts hidden in the background, so prayer notifications and the adhan still play when its window is closed.
 
+While the app runs, a per-user systemd timer checks it every minute (`salaat-first-helper restart-check`). It restarts the app once a day, after local midnight, and after the computer wakes from sleep (when the last check was more than 5 minutes ago). A shown window is shown again; otherwise the app restarts hidden (always hidden if `xprop` is missing, as it may be after `port.sh -u`). It never starts an app you have quit.
+
 ### The panel widget
 
 On Windows, Salaat First runs in the background with an icon in the notification area (the tray). The icon's menu has **Show/Hide**, **Open settings** and **Quit**. On Windows 10, the app's Start menu tile also showed the day's prayer times. GNOME has no tray for apps, so this port adds a panel widget for GNOME and KDE Plasma that does both jobs.
